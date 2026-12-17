@@ -1,0 +1,4 @@
+# Role: tomcat — standalone Tomcat app server.
+# Use the host's actual unit name (tomcat, tomcat9, tomcat10, ...); install fails loudly if it doesn't exist.
+# If Apache fronts Tomcat on these hosts, use: SERVICES="tomcat httpd"
+SERVICES="tomcat"

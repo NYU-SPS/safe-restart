@@ -12,8 +12,10 @@ so vendor unit files from `dnf` packages are never edited and package updates ne
 |---|---|
 | `services/<svc>/10-safe-restart.conf` | Per-service settings: restart on failure, start/stop timeouts, ExecStop hooks |
 | `services/<svc>/files/` | Extra files for that service, laid out like the root filesystem |
-| `services/<svc>/hook.sh` | Optional script run on the host at install time (config tests, pulling secrets) |
+| `services/<svc>/hook.sh` | Optional preflight run on the host **before** any file changes (safety checks, pulling secrets); failing it aborts with the host untouched |
+| `services/<svc>/post-hook.sh` | Optional check run after the units are reloaded and enabled |
 | `services/_default/` | Used for any service that has no folder of its own |
+| | Lookup is `services/<unit>/` → `services/<unit minus digits>/` → `_default`, so `tomcat9`/`tomcat10` use `services/tomcat/` |
 | `roles/<role>.role` | A server type: `SERVICES="a b c"` in **start** order (stop order is the reverse) |
 | `install.sh` | Runs **on the server**: installs a role, generates ordering, enables services |
 | `uninstall.sh` | Removes everything it installed (tracked in `/var/lib/safe-restart/manifest`) |
@@ -30,8 +32,31 @@ sit behind Jenkins on one server type and stand alone on another.
 - **jenkins**: before stop, puts Jenkins in quiet mode and waits for running builds (up to
   10 min), then normal shutdown. 5 min start timeout. Credentials come from SSM Parameter
   Store (`<JENKINS_SSM_PREFIX>/user`, `/api-token` as SecureString) or `/etc/safe-restart/jenkins.env`.
+- **tomcat** (any `tomcat*` unit): 5 min start, 90 s stop, restart on failure, and exit code 143
+  (JVM after SIGTERM) treated as a clean stop.
+- **oracle-db** (Oracle 19c single instance): Oracle ships no systemd unit, so this one ships
+  `oracle-db.service` + `/usr/local/sbin/safe-restart-oracle.sh`. Stop = listener stop, then
+  `SHUTDOWN IMMEDIATE` on every `:Y` database in `/etc/oratab` in parallel, falling back to
+  `SHUTDOWN ABORT` after 10 min (safe; the next startup does instance recovery). Sets the
+  ulimits Oracle needs, which systemd doesn't take from `limits.conf`. The preflight refuses to
+  install if Oracle Restart/Grid (ohasd), a `dbora` script, or another enabled Oracle unit is
+  present, so two things never manage the same DB. If the DBs are already running, the
+  post-hook marks the unit active without touching them; otherwise the **next reboot would
+  skip the clean shutdown**, and it says so. Tunables: `/etc/safe-restart/oracle.env`.
 - **httpd**: graceful stop (finishes in-flight requests) capped at 30 s by
   `GracefulShutdownTimeout`; the install fails if `apachectl configtest` fails.
+
+## Roles included
+
+| Role | Services (start order) |
+|---|---|
+| `jenkins-web` | memcached → jenkins → httpd |
+| `tomcat` | tomcat (set the real unit name, e.g. `tomcat9`) |
+| `oracle-db` | oracle-db |
+| `web` | httpd |
+
+**App and DB on different servers:** systemd only orders services on the same host. Put
+DB servers and app servers in **separate maintenance windows** so they don't reboot together.
 
 ## One-time AWS setup
 

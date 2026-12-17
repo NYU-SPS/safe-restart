@@ -1,0 +1,21 @@
+# Shipped by safe-restart (Oracle provides no systemd unit). Do not edit on hosts;
+# timeouts and limits live in oracle-db.service.d/10-safe-restart.conf.
+#
+# Starts/stops the listener and every database flagged :Y in /etc/oratab.
+# Do NOT use alongside Oracle Restart / Grid Infrastructure (ohasd), dbora, or other start scripts.
+[Unit]
+Description=Oracle Database (oratab :Y instances) and listener — safe-restart
+Wants=network-online.target
+After=network-online.target remote-fs.target local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=oracle
+Group=oinstall
+EnvironmentFile=-/etc/safe-restart/oracle.env
+ExecStart=/usr/local/sbin/safe-restart-oracle.sh start
+ExecStop=/usr/local/sbin/safe-restart-oracle.sh stop
+
+[Install]
+WantedBy=multi-user.target

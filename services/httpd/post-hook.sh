@@ -1,5 +1,5 @@
 #!/bin/bash
-# Fails the install if the Apache config is broken, before anything is enabled.
+# Checks the Apache config (including our graceful-stop file) after install. Fails the deploy if broken.
 set -euo pipefail
 apachectl configtest
 sig=$(systemctl show httpd -p KillSignal --value 2>/dev/null || echo "?")

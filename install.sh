@@ -9,20 +9,34 @@
 #   /etc/systemd/system/<svc>.service.d/10-safe-restart.conf  from services/<svc>/ (or services/_default/)
 #   /etc/systemd/system/<svc>.service.d/20-safe-restart-order.conf  generated After= ordering
 #   anything under services/<svc>/files/  (mirrors the root filesystem)
-# then runs services/<svc>/hook.sh if present. Files from a previous install are removed
-# first (tracked in /var/lib/safe-restart/manifest), so changing a host's role cleans up.
+# services/<svc>/hook.sh runs first as a preflight (before any file changes); post-hook.sh runs
+# after the units are reloaded and enabled.
+# Settings folder lookup: services/<unit>/ -> services/<unit minus digits>/ -> services/_default/.
+# Files from a previous install are removed first (tracked in /var/lib/safe-restart/manifest),
+# so changing a host's role cleans up.
 # Never restarts services — changes take effect on the next restart/reboot.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 die() { echo "install.sh: $*" >&2; exit 1; }
 
+# Settings folder for a unit: services/<unit>/, else services/<unit minus version digits>/
+# (tomcat10 -> tomcat), else services/_default/.
+svc_dir() {
+  local base="${1%%[0-9]*}"
+  if   [ -d "$HERE/services/$1" ]; then echo "$HERE/services/$1"
+  elif [ -n "$base" ] && [ -d "$HERE/services/$base" ]; then echo "$HERE/services/$base"
+  else echo "$HERE/services/_default"; fi
+}
+# True if this repo ships the unit file itself (e.g. oracle-db, which has no vendor unit)
+ships_unit() { [ -f "$(svc_dir "$1")/files/etc/systemd/system/$1.service" ]; }
+
 ROLE=""; ROOT=""; ENABLE=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --root) ROOT="${2:?--root needs a directory}"; shift 2 ;;
     --no-enable) ENABLE=0; shift ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
     -*) die "unknown option $1" ;;
     *) [ -z "$ROLE" ] || die "only one role allowed"; ROLE="$1"; shift ;;
   esac
@@ -41,6 +55,24 @@ STATE_DIR="$ROOT/var/lib/safe-restart"
 MANIFEST="$STATE_DIR/manifest"
 VERSION=$(cat "$HERE/VERSION" 2>/dev/null || echo unknown)
 
+# --- preflight (live only): units exist, then pre-hooks. Runs BEFORE any file is changed,
+# so a failing check leaves the host exactly as it was. Role variables are exported to hooks.
+if [ "$LIVE" -eq 1 ]; then
+  for svc in $SERVICES; do
+    ships_unit "$svc" && continue
+    [ -n "$(systemctl list-unit-files "$svc.service" --no-legend 2>/dev/null)" ] \
+      || die "role $ROLE expects $svc.service but it is not installed on this host"
+  done
+  set -a
+  # shellcheck source=/dev/null
+  . "$ROLE_FILE"
+  set +a
+  for svc in $SERVICES; do
+    hook="$(svc_dir "$svc")/hook.sh"
+    if [ -x "$hook" ]; then echo "--- hook: $svc"; "$hook"; fi
+  done
+fi
+
 # --- remove files from previous install
 if [ -f "$MANIFEST" ]; then
   while IFS= read -r f; do
@@ -55,16 +87,9 @@ put() {  # put <src> <dest-abs-path> <mode>
   echo "$2" >> "$MANIFEST.new"
 }
 
-if [ "$LIVE" -eq 1 ]; then
-  for svc in $SERVICES; do
-    [ -n "$(systemctl list-unit-files "$svc.service" --no-legend 2>/dev/null)" ] \
-      || die "role $ROLE expects $svc.service but it is not installed on this host"
-  done
-fi
-
 prev=""
 for svc in $SERVICES; do
-  src="$HERE/services/$svc"; [ -d "$src" ] || src="$HERE/services/_default"
+  src=$(svc_dir "$svc")
   dropdir="/etc/systemd/system/$svc.service.d"
 
   put "$src/10-safe-restart.conf" "$dropdir/10-safe-restart.conf" 644
@@ -97,21 +122,17 @@ if [ "$LIVE" -eq 0 ]; then
   exit 0
 fi
 
-# --- hooks (role variables are exported to them)
-set -a
-# shellcheck source=/dev/null
-. "$ROLE_FILE"
-set +a
-for svc in $SERVICES; do
-  hook="$HERE/services/$svc/hook.sh"
-  if [ -x "$hook" ]; then echo "--- hook: $svc"; "$hook"; fi
-done
-
 UNITS=()
 for svc in $SERVICES; do UNITS+=("$svc.service"); done
 systemctl daemon-reload
 systemd-analyze verify "${UNITS[@]}" || echo "WARNING: systemd-analyze reported issues (see above)"
 if [ "$ENABLE" -eq 1 ]; then systemctl enable "${UNITS[@]}"; fi
+
+# post-hooks run after units are loaded/enabled
+for svc in $SERVICES; do
+  hook="$(svc_dir "$svc")/post-hook.sh"
+  if [ -x "$hook" ]; then echo "--- post-hook: $svc"; "$hook"; fi
+done
 
 echo
 echo "safe-restart $VERSION installed, role '$ROLE':"

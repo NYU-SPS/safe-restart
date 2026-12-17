@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-for rf in roles/*.role; do
+for rf in roles/[!_]*.role; do
   role=$(basename "$rf" .role)
   tmp=$(mktemp -d)
   ./install.sh "$role" --root "$tmp" >/dev/null
@@ -43,3 +43,23 @@ tmp=$(mktemp -d)
 [ ! -e "$tmp/etc/systemd/system/jenkins.service.d/10-safe-restart.conf" ] || fail "role switch left jenkins files"
 rm -rf "$tmp"
 echo "ok  role switch cleanup"
+
+# unit-name fallback: tomcat10 uses services/tomcat/ settings
+trap 'rm -f roles/_test-tomcat10.role' EXIT
+echo 'SERVICES="tomcat10 httpd"' > roles/_test-tomcat10.role
+tmp=$(mktemp -d)
+./install.sh _test-tomcat10 --root "$tmp" >/dev/null
+cmp -s services/tomcat/10-safe-restart.conf "$tmp/etc/systemd/system/tomcat10.service.d/10-safe-restart.conf" \
+  || fail "tomcat10 did not get services/tomcat settings"
+grep -qx "After=tomcat10.service" "$tmp/etc/systemd/system/httpd.service.d/20-safe-restart-order.conf" \
+  || fail "httpd not ordered after tomcat10"
+rm -rf "$tmp"
+echo "ok  unit-name fallback (tomcat10 -> tomcat)"
+
+# oracle-db ships its own unit + stop script, executable
+tmp=$(mktemp -d)
+./install.sh oracle-db --root "$tmp" >/dev/null
+[ -f "$tmp/etc/systemd/system/oracle-db.service" ] || fail "oracle-db.service not shipped"
+[ -x "$tmp/usr/local/sbin/safe-restart-oracle.sh" ] || fail "oracle script not executable"
+rm -rf "$tmp"
+echo "ok  oracle-db ships unit"

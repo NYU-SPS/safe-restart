@@ -1,0 +1,3 @@
+# Role: oracle-db — Oracle Database 19c single instance(s) from /etc/oratab, with listener.
+# Not for hosts using Oracle Restart / Grid Infrastructure (the hook refuses to install there).
+SERVICES="oracle-db"

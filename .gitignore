@@ -1,0 +1,4 @@
+build/
+deploy/config.env
+*.env
+!deploy/config.env.example

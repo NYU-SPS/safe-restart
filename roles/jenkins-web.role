@@ -1,0 +1,7 @@
+# Role: jenkins-web — Jenkins behind Apache, with memcached.
+# SERVICES is in START order; systemd stops them in reverse.
+SERVICES="memcached jenkins httpd"
+
+# Optional: SSM Parameter Store prefix holding the Jenkins quiet-down credentials
+# (<prefix>/user and <prefix>/api-token, SecureString). Leave empty to skip.
+JENKINS_SSM_PREFIX="/safe-restart/jenkins"

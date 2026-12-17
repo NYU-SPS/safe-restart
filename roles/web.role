@@ -1,0 +1,3 @@
+# Role: web — example of a second server type (Apache only).
+# Copy this file to add a new role; list services in START order.
+SERVICES="httpd"

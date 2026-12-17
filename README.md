@@ -1,0 +1,77 @@
+# safe-restart
+
+Makes services on our Amazon Linux 2023 servers stop and start cleanly and in the right
+order, so patch reboots (SSM Patch Manager / maintenance windows) don't break apps.
+
+It works only through **systemd drop-in files** (`/etc/systemd/system/<svc>.service.d/`),
+so vendor unit files from `dnf` packages are never edited and package updates never undo it.
+
+## How it's organised
+
+| Path | What it is |
+|---|---|
+| `services/<svc>/10-safe-restart.conf` | Per-service settings: restart on failure, start/stop timeouts, ExecStop hooks |
+| `services/<svc>/files/` | Extra files for that service, laid out like the root filesystem |
+| `services/<svc>/hook.sh` | Optional script run on the host at install time (config tests, pulling secrets) |
+| `services/_default/` | Used for any service that has no folder of its own |
+| `roles/<role>.role` | A server type: `SERVICES="a b c"` in **start** order (stop order is the reverse) |
+| `install.sh` | Runs **on the server**: installs a role, generates ordering, enables services |
+| `uninstall.sh` | Removes everything it installed (tracked in `/var/lib/safe-restart/manifest`) |
+| `deploy/deploy.sh` | Runs **on your machine**: pushes a role to servers via SSM Run Command |
+| `tests/render-test.sh` | Renders every role into a temp dir and checks it; also run by CI |
+
+Ordering is per role, not per service: `install.sh` writes `20-safe-restart-order.conf`
+with `After=` on every earlier service in the role. The same `httpd` settings can therefore
+sit behind Jenkins on one server type and stand alone on another.
+
+## Services included
+
+- **memcached**: restart on failure, 30 s stop limit. Cache is lost on reboot by design.
+- **jenkins**: before stop, puts Jenkins in quiet mode and waits for running builds (up to
+  10 min), then normal shutdown. 5 min start timeout. Credentials come from SSM Parameter
+  Store (`<JENKINS_SSM_PREFIX>/user`, `/api-token` as SecureString) or `/etc/safe-restart/jenkins.env`.
+- **httpd**: graceful stop (finishes in-flight requests) capped at 30 s by
+  `GracefulShutdownTimeout`; the install fails if `apachectl configtest` fails.
+
+## One-time AWS setup
+
+1. **Tag** each server: `SafeRestartRole=<role>` (e.g. `jenkins-web`).
+2. **Bucket** for bundles (any existing ops bucket works).
+3. **Instance profile** on the servers (most already have `AmazonSSMManagedInstanceCore`), plus:
+   - `s3:GetObject` on `arn:aws:s3:::<bucket>/safe-restart/*`
+   - `ssm:GetParameter` on `arn:aws:ssm:<region>:<acct>:parameter/safe-restart/*` (Jenkins roles)
+   - `kms:Decrypt` for the key on those SecureStrings, if it is not the AWS-managed key
+4. **Your deploy identity** needs `s3:PutObject` on the bucket prefix, `ssm:SendCommand`,
+   `ssm:ListCommands`, `ssm:ListCommandInvocations`, `ec2:DescribeInstances`.
+5. `cp deploy/config.env.example deploy/config.env` and fill it in.
+
+## Day-to-day
+
+```bash
+tests/render-test.sh                               # before every commit
+deploy/deploy.sh jenkins-web --dry-run              # what will be targeted
+deploy/deploy.sh jenkins-web -i i-0123456789abcdef0 # canary one box
+deploy/deploy.sh jenkins-web                        # the rest (25% at a time, stops on first error)
+```
+
+Deploys use only committed code (`git archive HEAD`) and refuse to run with uncommitted
+changes, so every host can be traced to a commit: `cat /var/lib/safe-restart/installed`.
+
+Nothing is restarted on deploy. Changes take effect on the next service restart or reboot.
+
+**Rollback:** check out the earlier commit and deploy again, or run `sudo ./uninstall.sh` on a host.
+
+## Adding things
+
+- **New server type:** add `roles/<name>.role` with `SERVICES` in start order, tag the instances, deploy.
+- **New service:** add `services/<svc>/10-safe-restart.conf` (copy `_default`); add `files/` or
+  `hook.sh` only if needed. Without a folder the service gets `_default` settings.
+
+## Verifying on a host
+
+```bash
+systemctl cat jenkins                                  # shows vendor unit + our drop-ins
+systemctl show jenkins -p After -p TimeoutStopUSec -p Restart
+sudo reboot
+journalctl -b -1 -u httpd -u jenkins -u memcached | tail -50   # how the last shutdown went
+```

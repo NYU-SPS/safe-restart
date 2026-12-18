@@ -172,3 +172,12 @@ if ./get.sh web --tarball "$tmp/r2/var/lib/safe-restart/manifest" --root "$tmp/r
 if ./get.sh >/dev/null 2>&1; then fail "get.sh ran without a role"; fi
 rm -rf "$tmp"
 echo "ok  get.sh installs/uninstalls from a tarball"
+
+# --- every service sets a finite TimeoutStopSec, so no vendor default (e.g. MySQL's TimeoutSec=0)
+#     can let a stop wait forever and hold up a reboot
+for conf in services/*/10-safe-restart.conf; do
+  v=$(sed -n 's/^TimeoutStopSec=//p' "$conf" | tail -1)
+  [ -n "$v" ] || fail "$conf: no TimeoutStopSec"
+  [[ "$v" =~ ^[1-9][0-9]*(s|min)?$ ]] || fail "$conf: TimeoutStopSec=$v is not a finite time"
+done
+echo "ok  every service has a finite TimeoutStopSec"

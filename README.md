@@ -56,6 +56,12 @@ sit behind Jenkins on one server type and stand alone on another.
   present, so two things never manage the same DB. If the DBs are already running, the
   post-hook marks the unit active without touching them; otherwise the **next reboot would
   skip the clean shutdown**, and it says so. Tunables: `/etc/safe-restart/oracle.env`.
+- **mysqld** (MySQL 8 from the MySQL Community repo or RHEL AppStream): stop is mysqld's own
+  clean shutdown (SIGTERM; InnoDB flushes dirty pages). The Community unit sets `TimeoutSec=0`,
+  which would let a stop wait forever and hold up a reboot, so this caps it at 10 min (if it
+  ever overruns, the kill is crash-safe and the next start recovers) and allows 30 min to start
+  for that recovery. The preflight refuses MariaDB hosts (where `mysqld.service` is an alias of
+  `mariadb.service`) and warns if `innodb_fast_shutdown=2` is set.
 - **httpd**: graceful stop (finishes in-flight requests) capped at 30 s by
   `GracefulShutdownTimeout`; the install fails if `apachectl configtest` fails.
 
@@ -66,6 +72,7 @@ sit behind Jenkins on one server type and stand alone on another.
 | `jenkins-web` | memcached → jenkins → httpd |
 | `tomcat` | tomcat (tarball install) |
 | `oracle-db` | oracle-db |
+| `mysql` | mysqld (MySQL 8; not MariaDB) |
 | `web` | httpd |
 
 **App and DB on different servers:** systemd only orders services on the same host. Put

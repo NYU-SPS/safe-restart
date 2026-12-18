@@ -1,0 +1,4 @@
+# Role: mysql — MySQL 8 server (mysqld.service from the MySQL Community repo or RHEL AppStream).
+# Not for MariaDB (mariadb.service); the preflight refuses hosts where mysqld.service is an alias.
+# If apps on the same host use it, list them AFTER mysqld, e.g. SERVICES="mysqld tomcat".
+SERVICES="mysqld"

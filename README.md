@@ -1,6 +1,6 @@
 # safe-restart
 
-Makes services on our Amazon Linux 2023 servers stop and start cleanly and in the right
+Makes services on our RHEL based servers stop and start cleanly and in the right
 order, so patch reboots (SSM Patch Manager / maintenance windows) don't break apps.
 
 It works only through **systemd drop-in files** (`/etc/systemd/system/<svc>.service.d/`),

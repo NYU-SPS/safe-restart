@@ -38,8 +38,9 @@ sit behind Jenkins on one server type and stand alone on another.
   counted as clean. Paths in `/etc/safe-restart/tomcat.env`, defaulting to our standard
   `/usr/local/tomcat` (or wherever the running JVM says, if different);
   `setenv.sh` still applies. The preflight refuses to install over a hand-written
-  `tomcat.service`, or if user `tomcat` is missing or can't write `logs/ temp/ work/ webapps/`,
-  and prints the fix. It warns about `rc.local`/cron starts. If Tomcat is running from
+  `tomcat.service`, or if user `tomcat` is missing, can't write `logs/ temp/ work/ webapps/`, or
+  can't run `bin/catalina.sh` and read `bin/`/`lib/` (it runs `catalina.sh version` as `tomcat`
+  to prove it), and prints the fix. It warns about `rc.local`/cron starts. If Tomcat is running from
   `startup.sh`, the post-hook prints the one-time switch-over (shutdown.sh, then `systemctl start tomcat`).
 - **oracle-db** (Oracle 19c single instance): Oracle ships no systemd unit, so this one ships
   `oracle-db.service` + `/usr/local/sbin/safe-restart-oracle.sh`. Stop = listener stop, then

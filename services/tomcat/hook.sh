@@ -43,13 +43,35 @@ if [ -n "${JAVA_HOME:-}" ] && [ ! -x "$JAVA_HOME/bin/java" ]; then die "JAVA_HOM
 # 3. Runs as user 'tomcat' — tarball installs are often owned by (or run as) root
 id tomcat >/dev/null 2>&1 || die "no 'tomcat' user. Create one and give it the install:
   sudo useradd -r -M -d $CATALINA_HOME -s /sbin/nologin tomcat
-  sudo chown -R tomcat:tomcat $base/{logs,temp,work,webapps,conf}"
+  sudo chown -R tomcat:tomcat $base/{logs,temp,work,webapps,conf}
+  sudo chgrp -R tomcat $CATALINA_HOME/bin $CATALINA_HOME/lib && sudo chmod -R g+rX $CATALINA_HOME/bin $CATALINA_HOME/lib"
 for d in logs temp work webapps; do
   [ -d "$base/$d" ] || continue
   runuser -u tomcat -- test -w "$base/$d" || die "user tomcat can't write $base/$d. Fix with:
   sudo chown -R tomcat:tomcat $base/{logs,temp,work,webapps,conf}"
 done
 runuser -u tomcat -- test -r "$base/conf/server.xml" || die "user tomcat can't read $base/conf/server.xml"
+# ...and must be able to run bin/*.sh and read bin/*.jar and lib/ (root-owned 750/700 is common)
+readfix="sudo chgrp -R tomcat $CATALINA_HOME/bin $CATALINA_HOME/lib && sudo chmod -R g+rX $CATALINA_HOME/bin $CATALINA_HOME/lib"
+for f in bin/catalina.sh bin/setclasspath.sh; do
+  [ -e "$CATALINA_HOME/$f" ] || continue
+  runuser -u tomcat -- test -r "$CATALINA_HOME/$f" -a -x "$CATALINA_HOME/$f" \
+    || die "user tomcat can't run $CATALINA_HOME/$f (systemd would fail with 'Permission denied', status 126). Fix with:
+  $readfix"
+done
+for f in bin/bootstrap.jar bin/tomcat-juli.jar lib; do
+  [ -e "$CATALINA_HOME/$f" ] || continue
+  runuser -u tomcat -- test -r "$CATALINA_HOME/$f" || die "user tomcat can't read $CATALINA_HOME/$f. Fix with:
+  $readfix"
+done
+# End-to-end: what systemd will run, as tomcat, with tomcat.env. `version` prints the version and
+# exits; it doesn't start a server or touch the running one. Catches SELinux, setenv.sh, Java problems.
+if ! out=$(cd / && timeout 60 runuser -u tomcat -- env CATALINA_HOME="$CATALINA_HOME" CATALINA_BASE="$base" \
+             ${JAVA_HOME:+JAVA_HOME="$JAVA_HOME"} "$CATALINA_HOME/bin/catalina.sh" version </dev/null 2>&1); then
+  die "as user tomcat, '$CATALINA_HOME/bin/catalina.sh version' failed, so tomcat.service would too:
+$(tail -5 <<< "$out" | sed 's/^/    /')
+  Check file permissions (namei -l $CATALINA_HOME/bin/catalina.sh), SELinux (getenforce), setenv.sh and JAVA_HOME."
+fi
 
 # 4. Other ways Tomcat may be started at boot
 if grep -qs 'startup.sh\|catalina.sh' /etc/rc.d/rc.local /etc/rc.local; then

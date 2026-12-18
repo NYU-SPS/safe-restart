@@ -12,7 +12,9 @@ if pgrep -f 'org.apache.catalina.startup.Bootstrap' >/dev/null; then
   echo "  The next reboot will kill it instead of stopping it cleanly. Switch over once,"
   echo "  in a quiet moment (a few seconds of downtime):"
   echo "    sudo $CATALINA_HOME/bin/shutdown.sh   # as whichever user started it"
-  echo "    sudo systemctl start tomcat"
+  echo "    sudo systemctl start tomcat && sleep 15 && systemctl is-active tomcat"
+  echo "  If that doesn't say 'active', bring it back the old way ($CATALINA_HOME/bin/startup.sh)"
+  echo "  and check: journalctl -u tomcat -n 50"
   echo "  From then on use systemctl start/stop/restart tomcat, not startup.sh/shutdown.sh."
 else
   echo "tomcat post-hook: Tomcat not running; tomcat.service will start it at next boot (or: sudo systemctl start tomcat)"

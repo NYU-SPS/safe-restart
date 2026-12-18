@@ -59,3 +59,99 @@ tmp=$(mktemp -d)
 [ -x "$tmp/usr/local/sbin/safe-restart-oracle.sh" ] || fail "oracle script not executable"
 rm -rf "$tmp"
 echo "ok  oracle-db ships unit"
+
+# --- a shipped unit is never installed over a packaged, hand-written or masked unit,
+#     and a refused install changes nothing
+for role in oracle-db tomcat; do
+  for kind in handwritten masked packaged; do
+    tmp=$(mktemp -d)
+    case $kind in
+      handwritten) mkdir -p "$tmp/etc/systemd/system"; printf '[Service]\nExecStart=/bin/true\n' > "$tmp/etc/systemd/system/$role.service" ;;
+      masked)      mkdir -p "$tmp/etc/systemd/system"; ln -s /dev/null "$tmp/etc/systemd/system/$role.service" ;;
+      packaged)    mkdir -p "$tmp/usr/lib/systemd/system"; printf '[Service]\n' > "$tmp/usr/lib/systemd/system/$role.service" ;;
+    esac
+    before=$(cd "$tmp" && find . | sort)
+    if ./install.sh "$role" --root "$tmp" >/dev/null 2>&1; then fail "$role: installed over a $kind unit"; fi
+    [ "$(cd "$tmp" && find . | sort)" = "$before" ] || fail "$role: refused install over $kind unit still changed files"
+    rm -rf "$tmp"
+  done
+done
+echo "ok  shipped units never replace packaged/hand-written/masked units"
+
+# --- an ACTIVE shipped unit is never removed (role switch or uninstall); an inactive one is.
+#     Fake systemctl: units listed in FAKE_ACTIVE are active.
+fakebin=$(mktemp -d)
+cat > "$fakebin/systemctl" <<'EOT'
+#!/bin/bash
+[ "$1" = is-active ] || exit 0
+for u in $FAKE_ACTIVE; do [ "$u" = "${!#}" ] && exit 0; done
+exit 3
+EOT
+chmod +x "$fakebin/systemctl"
+for role in oracle-db tomcat; do
+  unit="etc/systemd/system/$role.service"
+  tmp=$(mktemp -d)
+  ./install.sh "$role" --root "$tmp" >/dev/null
+  if FAKE_ACTIVE="$role.service" PATH="$fakebin:$PATH" ./install.sh web --root "$tmp" >/dev/null 2>&1; then
+    fail "$role: role switch removed an active shipped unit"
+  fi
+  [ -f "$tmp/$unit" ] || fail "$role: refused role switch still removed $unit"
+  if FAKE_ACTIVE="$role.service" PATH="$fakebin:$PATH" ./uninstall.sh --root "$tmp" >/dev/null 2>&1; then
+    fail "$role: uninstall removed an active shipped unit"
+  fi
+  [ -f "$tmp/$unit" ] || fail "$role: refused uninstall still removed $unit"
+  # same role again while active is fine (unit is kept)
+  FAKE_ACTIVE="$role.service" PATH="$fakebin:$PATH" ./install.sh "$role" --root "$tmp" >/dev/null \
+    || fail "$role: reinstall refused while active"
+  # inactive: role switch goes ahead and cleans up
+  FAKE_ACTIVE="" PATH="$fakebin:$PATH" ./install.sh web --root "$tmp" >/dev/null || fail "$role: role switch refused while inactive"
+  [ ! -e "$tmp/$unit" ] || fail "$role: role switch left $unit"
+  # inactive: uninstall goes ahead too
+  ./install.sh "$role" --root "$tmp" >/dev/null
+  FAKE_ACTIVE="" PATH="$fakebin:$PATH" ./uninstall.sh --root "$tmp" >/dev/null || fail "$role: uninstall refused while inactive"
+  [ ! -e "$tmp/$unit" ] || fail "$role: uninstall left $unit"
+  rm -rf "$tmp"
+done
+rm -rf "$fakebin"
+echo "ok  active shipped units are never removed"
+
+# --- stop paths cap their own wait below the unit's TimeoutStopSec
+to_secs() {  # 90 | 45s | 20min
+  case "$1" in *min) echo $(( ${1%min} * 60 )) ;; *s) echo "${1%s}" ;; *) echo "$1" ;; esac
+}
+num() {  # num <VAR> <file>: value of VAR=<digits> at the start of a line
+  local v; v=$(sed -n "s/^$1=\([0-9][0-9]*\)$/\1/p" "$2")
+  [ -n "$v" ] || fail "$2: no numeric $1="
+  echo "$v"
+}
+ora=services/oracle-db/files/usr/local/sbin/safe-restart-oracle.sh
+ora_stop=$(to_secs "$(sed -n 's/^TimeoutStopSec=//p' services/oracle-db/10-safe-restart.conf)")
+ora_worst=$(( $(num LSNR_STATUS_MAX $ora) + $(num LSNR_STOP_MAX $ora) + $(num SHUTDOWN_TIMEOUT_MAX $ora) \
+            + 5 + $(num ABORT_MAX $ora) + $(num ABORT_SETTLE_MAX $ora) ))
+[ "$ora_worst" -lt "$ora_stop" ] || fail "oracle stop worst case ${ora_worst}s >= TimeoutStopSec ${ora_stop}s"
+jq=services/jenkins/files/usr/local/sbin/safe-restart-jenkins-quietdown.sh
+j_stop=$(to_secs "$(sed -n 's/^TimeoutStopSec=//p' services/jenkins/10-safe-restart.conf)")
+# + ~40s curl/sleep overrun + 120s for Jenkins' own shutdown after the script
+j_worst=$(( $(num MAX_WAIT_CAP $jq) + 40 + 120 ))
+[ "$j_worst" -le "$j_stop" ] || fail "jenkins stop worst case ${j_worst}s > TimeoutStopSec ${j_stop}s"
+grep -qx 'ExecStop=-/usr/local/sbin/safe-restart-oracle.sh stop' services/oracle-db/files/etc/systemd/system/oracle-db.service \
+  || fail "oracle-db.service ExecStop must have a leading '-'"
+grep -qx 'KillMode=process' services/oracle-db/files/etc/systemd/system/oracle-db.service \
+  || fail "oracle-db.service must set KillMode=process"
+echo "ok  stop paths fit their TimeoutStopSec (oracle ${ora_worst}/${ora_stop}s, jenkins ${j_worst}/${j_stop}s)"
+
+# --- oracle script exits 0 for start and stop even when everything fails
+tmp=$(mktemp -d)
+mkdir -p "$tmp/home/bin"
+printf '#!/bin/sh\nexit 1\n' > "$tmp/home/bin/sqlplus"; cp "$tmp/home/bin/sqlplus" "$tmp/home/bin/lsnrctl"
+chmod +x "$tmp/home/bin/"*
+echo "SAFERESTARTTEST:$tmp/home:Y" > "$tmp/oratab"
+out=$(ORATAB="$tmp/oratab" "$ora" start) || fail "oracle start exited non-zero when startup failed"
+grep -q 'SAFERESTARTTEST: ERROR startup failed' <<< "$out" || fail "oracle start did not log the failed startup: $out"
+out=$(ORATAB="$tmp/oratab" SHUTDOWN_TIMEOUT=99999 "$ora" stop) || fail "oracle stop exited non-zero"
+grep -q 'capped to 900' <<< "$out" || fail "oracle stop did not cap SHUTDOWN_TIMEOUT: $out"
+out=$(ORATAB="$tmp/oratab" SHUTDOWN_TIMEOUT=abc "$ora" stop) || fail "oracle stop exited non-zero on bad SHUTDOWN_TIMEOUT"
+grep -q 'not a number' <<< "$out" || fail "oracle stop accepted non-numeric SHUTDOWN_TIMEOUT: $out"
+ORATAB="$tmp/missing" "$ora" stop >/dev/null || fail "oracle stop exited non-zero without an oratab"
+rm -rf "$tmp"
+echo "ok  oracle start/stop always exit 0"

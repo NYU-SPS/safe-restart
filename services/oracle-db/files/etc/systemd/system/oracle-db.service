@@ -15,7 +15,11 @@ User=oracle
 Group=oinstall
 EnvironmentFile=-/etc/safe-restart/oracle.env
 ExecStart=/usr/local/sbin/safe-restart-oracle.sh start
-ExecStop=/usr/local/sbin/safe-restart-oracle.sh stop
+# Leading "-": a stop problem is logged but never fails the unit or holds up a reboot
+ExecStop=-/usr/local/sbin/safe-restart-oracle.sh stop
+# Oracle's background processes are never signalled by systemd: not after a failed start,
+# not on a stop timeout. Only the script itself is. Stopping the DB is SHUTDOWN's job.
+KillMode=process
 
 [Install]
 WantedBy=multi-user.target

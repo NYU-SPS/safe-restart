@@ -2,7 +2,7 @@
 # safe-restart installer — runs ON the server.
 #
 #   sudo ./install.sh <role>             install/refresh the role on this host
-#   ./install.sh <role> --root DIR       render files into DIR only (tests; no systemctl, no hooks)
+#   ./install.sh <role> --root DIR       render files into DIR only (tests; no hooks, changes nothing outside DIR)
 #   sudo ./install.sh <role> --no-enable install but don't `systemctl enable` the services
 #
 # For each service in roles/<role>.role (START order) it installs:
@@ -10,7 +10,8 @@
 #   /etc/systemd/system/<svc>.service.d/20-safe-restart-order.conf  generated After= ordering
 #   anything under services/<svc>/files/  (mirrors the root filesystem)
 # services/<svc>/hook.sh runs first as a preflight (before any file changes); post-hook.sh runs
-# after the units are reloaded and enabled.
+# after the units are reloaded and enabled. A shipped unit is never installed over a packaged,
+# hand-written or masked one, and never removed while it is active.
 # Settings folder lookup: services/<unit>/, else services/_default/.
 # Files from a previous install are removed first (tracked in /var/lib/safe-restart/manifest),
 # so changing a host's role cleans up.
@@ -32,7 +33,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --root) ROOT="${2:?--root needs a directory}"; shift 2 ;;
     --no-enable) ENABLE=0; shift ;;
-    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
     -*) die "unknown option $1" ;;
     *) [ -z "$ROLE" ] || die "only one role allowed"; ROLE="$1"; shift ;;
   esac
@@ -51,8 +52,43 @@ STATE_DIR="$ROOT/var/lib/safe-restart"
 MANIFEST="$STATE_DIR/manifest"
 VERSION=$(cat "$HERE/VERSION" 2>/dev/null || echo unknown)
 
-# --- preflight (live only): units exist, then pre-hooks. Runs BEFORE any file is changed,
-# so a failing check leaves the host exactly as it was. Role variables are exported to hooks.
+# --- preflight. Runs BEFORE any file is changed, so a failing check leaves the host exactly
+# as it was. The unit checks below also run with --root (against DIR) so tests can exercise them.
+
+# A unit we ship must never replace a package's unit, a hand-written one, or a mask.
+for svc in $SERVICES; do
+  ships_unit "$svc" || continue
+  unit="/etc/systemd/system/$svc.service"
+  [ ! -e "$ROOT/usr/lib/systemd/system/$svc.service" ] \
+    || die "$svc.service comes with a package on this host (/usr/lib/systemd/system); safe-restart
+  only adds drop-ins to packaged units and won't ship its own over it. Don't use role $ROLE here."
+  if [ -e "$ROOT$unit" ] || [ -L "$ROOT$unit" ]; then
+    grep -qs 'safe-restart' "$ROOT$unit" || die "$unit already exists and wasn't installed by safe-restart
+  (hand-written, or masked). Back it up and remove it (sudo mv $unit /root/$svc.service.bak), then deploy again."
+  fi
+done
+
+# Units we shipped earlier that this role no longer includes. Removing one while it is active
+# would leave the running service with no ExecStop at reboot (systemd would just kill it),
+# so refuse; install never stops services itself. Checks this machine's systemd.
+DROPPED=()
+if [ -f "$MANIFEST" ]; then
+  while IFS= read -r f; do
+    [[ "$f" =~ ^/etc/systemd/system/([^/]+\.service)$ ]] || continue
+    u=${BASH_REMATCH[1]}
+    case " $SERVICES " in *" ${u%.service} "*) continue ;; esac
+    DROPPED+=("$u")
+  done < "$MANIFEST"
+fi
+for u in ${DROPPED[@]+"${DROPPED[@]}"}; do
+  if systemctl is-active --quiet "$u" 2>/dev/null; then
+    die "$u is running and role $ROLE no longer includes it. Removing its unit now would leave
+  nothing to stop it cleanly at reboot. In a quiet moment run: sudo systemctl stop $u
+  then deploy again."
+  fi
+done
+
+# Live only: units exist, then pre-hooks. Role variables are exported to hooks.
 if [ "$LIVE" -eq 1 ]; then
   for svc in $SERVICES; do
     ships_unit "$svc" && continue
@@ -70,6 +106,13 @@ if [ "$LIVE" -eq 1 ]; then
 fi
 
 # --- remove files from previous install
+# Disable dropped units first: disable needs the unit file, and a leftover enable link
+# would point at a removed unit.
+if [ "$LIVE" -eq 1 ]; then
+  for u in ${DROPPED[@]+"${DROPPED[@]}"}; do
+    systemctl disable "$u" || echo "WARNING: could not disable $u"
+  done
+fi
 if [ -f "$MANIFEST" ]; then
   while IFS= read -r f; do
     [ -n "$f" ] && rm -f "$ROOT$f"

@@ -5,14 +5,9 @@ set -euo pipefail
 die()  { echo "tomcat hook: ERROR $*" >&2; exit 1; }
 warn() { echo "tomcat hook: WARNING $*"; }
 ENV_FILE=/etc/safe-restart/tomcat.env
-UNIT=/etc/systemd/system/tomcat.service
 
-# 1. Don't overwrite a tomcat.service someone wrote by hand
-if [ -f "$UNIT" ] && ! grep -q 'safe-restart' "$UNIT"; then
-  die "$UNIT already exists and wasn't installed by safe-restart.
-  Back it up and remove it (sudo mv $UNIT /root/tomcat.service.bak), then deploy again."
-fi
-# ...or a second unit that also starts Tomcat
+# 1. A hand-written/packaged tomcat.service is refused by install.sh itself (before hooks run).
+#    Here: a second unit that also starts Tomcat
 for u in $(systemctl list-unit-files --no-legend 2>/dev/null | awk '{print $1}' | grep -E '^tomcat.+\.service$' || true); do
   if [ "$(systemctl is-enabled "$u" 2>/dev/null)" = enabled ]; then die "$u is enabled and would also start Tomcat; disable it first"; fi
 done

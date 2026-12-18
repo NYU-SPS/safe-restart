@@ -7,7 +7,15 @@ CONF=/etc/safe-restart/jenkins.env
 [ -r "$CONF" ] && . "$CONF"
 URL="${JENKINS_URL:-http://127.0.0.1:8080}"
 MAX_WAIT="${MAX_WAIT_SECONDS:-600}"
+# Worst case is about MAX_WAIT_CAP + 40s of curl/sleep; with Jenkins' own shutdown after it,
+# that must fit in TimeoutStopSec (15min) in jenkins.service.d/10-safe-restart.conf.
+# tests/render-test.sh checks this.
+MAX_WAIT_CAP=720
 log() { echo "jenkins-quietdown: $*"; }
+case "$MAX_WAIT" in ''|*[!0-9]*) log "MAX_WAIT_SECONDS='$MAX_WAIT' is not a number; using 600"; MAX_WAIT=600 ;; esac
+if [ "$MAX_WAIT" -gt "$MAX_WAIT_CAP" ]; then
+  log "MAX_WAIT_SECONDS=$MAX_WAIT capped to $MAX_WAIT_CAP (unit stop limit)"; MAX_WAIT=$MAX_WAIT_CAP
+fi
 
 if [ -z "${JENKINS_USER:-}" ] || [ -z "${JENKINS_API_TOKEN:-}" ]; then
   log "no credentials in $CONF; skipping quiet-down"; exit 0

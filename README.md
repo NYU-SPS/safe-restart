@@ -11,7 +11,7 @@ so vendor unit files from `dnf` packages are never edited and package updates ne
 | Path | What it is |
 |---|---|
 | `services/<svc>/10-safe-restart.conf` | Per-service settings: restart on failure, start/stop timeouts, ExecStop hooks |
-| `services/<svc>/files/` | Extra files for that service, laid out like the root filesystem |
+| `services/<svc>/files/` | Extra files for that service, laid out like the root filesystem. A full unit here (`files/etc/systemd/system/<svc>.service`) is only for software that ships none; install refuses to put it over a packaged, hand-written or masked unit |
 | `services/<svc>/hook.sh` | Optional preflight run on the host **before** any file changes (safety checks, pulling secrets); failing it aborts with the host untouched |
 | `services/<svc>/post-hook.sh` | Optional check run after the units are reloaded and enabled |
 | `services/_default/` | Used for any service that has no folder of its own |
@@ -29,7 +29,7 @@ sit behind Jenkins on one server type and stand alone on another.
 
 - **memcached**: restart on failure, 30 s stop limit. Cache is lost on reboot by design.
 - **jenkins**: before stop, puts Jenkins in quiet mode and waits for running builds (up to
-  10 min), then normal shutdown. 5 min start timeout. Credentials come from SSM Parameter
+  10 min; `MAX_WAIT_SECONDS` is capped at 12 min to stay inside the 15 min stop limit), then normal shutdown. 5 min start timeout. Credentials come from SSM Parameter
   Store (`<JENKINS_SSM_PREFIX>/user`, `/api-token` as SecureString) or `/etc/safe-restart/jenkins.env`.
 - **tomcat** (Tomcat 9 from the Apache tarball): ships `tomcat.service`, which runs
   `catalina.sh run` as user `tomcat` so systemd tracks the JVM directly and stops it with
@@ -43,7 +43,13 @@ sit behind Jenkins on one server type and stand alone on another.
 - **oracle-db** (Oracle 19c single instance): Oracle ships no systemd unit, so this one ships
   `oracle-db.service` + `/usr/local/sbin/safe-restart-oracle.sh`. Stop = listener stop, then
   `SHUTDOWN IMMEDIATE` on every `:Y` database in `/etc/oratab` in parallel, falling back to
-  `SHUTDOWN ABORT` after 10 min (safe; the next startup does instance recovery). Sets the
+  `SHUTDOWN ABORT` after 10 min (safe; the next startup does instance recovery). Every step has
+  its own time limit (`SHUTDOWN_TIMEOUT` is capped at 15 min) so the whole stop fits inside the
+  unit's 20 min, and the script always exits 0. It never kills anything: a step that overruns is
+  left alone and the next one takes over. The unit uses `KillMode=process`, so systemd never
+  signals Oracle's own processes either (not after a failed start, not on a timeout); a
+  database that fails to start is logged as `ERROR` but doesn't fail the unit, so the others
+  still get a clean shutdown at reboot. Sets the
   ulimits Oracle needs, which systemd doesn't take from `limits.conf`. The preflight refuses to
   install if Oracle Restart/Grid (ohasd), a `dbora` script, or another enabled Oracle unit is
   present, so two things never manage the same DB. If the DBs are already running, the
@@ -91,6 +97,11 @@ changes, so every host can be traced to a commit: `cat /var/lib/safe-restart/ins
 Nothing is restarted on deploy. Changes take effect on the next service restart or reboot.
 
 **Rollback:** check out the earlier commit and deploy again, or run `sudo ./uninstall.sh` on a host.
+
+**Removing a unit we ship (oracle-db, tomcat):** a role switch or uninstall refuses while that
+unit is active, because removing it would leave the running service with nothing to stop it
+cleanly at reboot. Stop it yourself in a quiet moment (`sudo systemctl stop oracle-db`), then
+run it again; the unit is disabled before its file is removed.
 
 ## Adding things
 

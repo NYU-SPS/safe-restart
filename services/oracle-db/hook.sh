@@ -13,7 +13,8 @@ grep -Eq '^[^#*][^:]*:[^:]+:Y' /etc/oratab || warn "no :Y entries in /etc/oratab
 if [ -e /etc/oracle/olr.loc ] || pgrep -x ohasd.bin >/dev/null; then
   die "Oracle Restart/Grid Infrastructure detected (ohasd). It already handles DB start/stop; don't use this role here."
 fi
-# Other start mechanisms that would fight with this unit
+# Other start mechanisms that would fight with this unit. (A hand-written oracle-db.service
+# is refused by install.sh itself, before hooks run.)
 for f in /etc/init.d/dbora /etc/rc.d/init.d/dbora; do
   if [ -e "$f" ]; then die "$f exists; remove/disable it before switching to oracle-db.service"; fi
 done

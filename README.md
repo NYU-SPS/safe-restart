@@ -63,6 +63,21 @@ sit behind Jenkins on one server type and stand alone on another.
   ever overruns, the kill is crash-safe and the next start recovers) and allows 30 min to start
   for that recovery. The preflight refuses MariaDB hosts (where `mysqld.service` is an alias of
   `mariadb.service`) and warns if `innodb_fast_shutdown=2` is set.
+- **resin** (Caucho Resin 2.1, e.g. fasapp; `bin/httpd.sh` + `wrapper.pl`): Resin ships no
+  systemd unit, so this one ships `resin.service` + `/usr/local/sbin/safe-restart-resin.sh`, which
+  start and stop Resin the usual way (`httpd.sh start` / `httpd.sh stop`, as the user it runs as
+  today). wrapper.pl still restarts a crashed JVM; systemd restarts wrapper.pl if it dies. Stop:
+  `httpd.sh stop`, wait up to 75 s for Resin to exit (wrapper.pl itself allows the JVM 60 s for a
+  clean exit), then systemd SIGTERMs what is left (120 s limit, always exits 0). Start refuses if a Resin started outside systemd is already running, so
+  there are never two copies. systemd starts services with an empty environment, so on first
+  install the preflight **copies the running JVM's environment** into `/etc/safe-restart/resin.env`:
+  `RESIN_HOME`, the run-as user, `JAVA_HOME`, and if set `AWS_SECRET_JDBC_REGION`, `AWS_REGION`,
+  `AWS_PROFILE`, `CLASSPATH`, `LD_LIBRARY_PATH`, `LANG`, `TZ` (never AWS keys; it lists any
+  other variables it didn't copy). If Resin isn't running it refuses and says what to put in the
+  file by hand. It also proves the setup works the way systemd will run it (`java -version` and
+  `perl -c wrapper.pl` as that user with only resin.env), and refuses if an enabled init.d script
+  or another unit also starts Resin. The post-hook prints the one-time switch-over (httpd.sh stop,
+  then `systemctl start resin`).
 - **httpd**: graceful stop (finishes in-flight requests) capped at 30 s by
   `GracefulShutdownTimeout`; the install fails if `apachectl configtest` fails.
 
@@ -72,6 +87,7 @@ sit behind Jenkins on one server type and stand alone on another.
 |---|---|
 | `jenkins-web` | memcached → jenkins → httpd |
 | `tomcat` | tomcat (tarball install) |
+| `resin` | resin (Resin 2.1, `/usr/local/resin`) |
 | `oracle-db` | oracle-db |
 | `mysql` | mysqld (MySQL 8; not MariaDB) |
 | `web` | httpd |
@@ -157,7 +173,7 @@ Nothing is restarted on deploy. Changes take effect on the next service restart 
 **Rollback:** check out the earlier commit and deploy again, or on a host run `get.sh --ref <earlier-commit> <role>`
 (or `get.sh --uninstall`).
 
-**Removing a unit we ship (oracle-db, tomcat):** a role switch or uninstall refuses while that
+**Removing a unit we ship (oracle-db, tomcat, resin):** a role switch or uninstall refuses while that
 unit is active, because removing it would leave the running service with nothing to stop it
 cleanly at reboot. Stop it yourself in a quiet moment (`sudo systemctl stop oracle-db`), then
 run it again; the unit is disabled before its file is removed.

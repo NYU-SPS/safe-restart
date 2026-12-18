@@ -1,0 +1,5 @@
+# Role: resin — Caucho Resin 2.1 (httpd.sh + wrapper.pl), e.g. fasapp. Standard location /usr/local/resin.
+# Paths, run-as user and the JVM's environment (JAVA_HOME, AWS_SECRET_JDBC_REGION, ...) are copied from
+# the running Resin on first install and kept in /etc/safe-restart/resin.env on each host.
+# If Apache fronts Resin on these hosts (mod_caucho), use: SERVICES="resin httpd"
+SERVICES="resin"

@@ -60,9 +60,17 @@ tmp=$(mktemp -d)
 rm -rf "$tmp"
 echo "ok  oracle-db ships unit"
 
+# resin ships unit + start/stop script, executable
+tmp=$(mktemp -d)
+./install.sh resin --root "$tmp" >/dev/null
+[ -f "$tmp/etc/systemd/system/resin.service" ] || fail "resin.service not shipped"
+[ -x "$tmp/usr/local/sbin/safe-restart-resin.sh" ] || fail "resin script not executable"
+rm -rf "$tmp"
+echo "ok  resin ships unit"
+
 # --- a shipped unit is never installed over a packaged, hand-written or masked unit,
 #     and a refused install changes nothing
-for role in oracle-db tomcat; do
+for role in oracle-db tomcat resin; do
   for kind in handwritten masked packaged; do
     tmp=$(mktemp -d)
     case $kind in
@@ -88,7 +96,7 @@ for u in $FAKE_ACTIVE; do [ "$u" = "${!#}" ] && exit 0; done
 exit 3
 EOT
 chmod +x "$fakebin/systemctl"
-for role in oracle-db tomcat; do
+for role in oracle-db tomcat resin; do
   unit="etc/systemd/system/$role.service"
   tmp=$(mktemp -d)
   ./install.sh "$role" --root "$tmp" >/dev/null
@@ -138,7 +146,22 @@ grep -qx 'ExecStop=-/usr/local/sbin/safe-restart-oracle.sh stop' services/oracle
   || fail "oracle-db.service ExecStop must have a leading '-'"
 grep -qx 'KillMode=process' services/oracle-db/files/etc/systemd/system/oracle-db.service \
   || fail "oracle-db.service must set KillMode=process"
-echo "ok  stop paths fit their TimeoutStopSec (oracle ${ora_worst}/${ora_stop}s, jenkins ${j_worst}/${j_stop}s)"
+rs=services/resin/files/usr/local/sbin/safe-restart-resin.sh
+r_stop=$(to_secs "$(sed -n 's/^TimeoutStopSec=//p' services/resin/10-safe-restart.conf)")
+r_worst=$(( $(num STOP_CMD_MAX $rs) + $(num STOP_WAIT_MAX $rs) + 5 ))
+[ "$r_worst" -lt "$r_stop" ] || fail "resin stop worst case ${r_worst}s >= TimeoutStopSec ${r_stop}s"
+grep -qx 'ExecStop=-/usr/local/sbin/safe-restart-resin.sh stop' services/resin/files/etc/systemd/system/resin.service \
+  || fail "resin.service ExecStop must have a leading '-'"
+echo "ok  stop paths fit their TimeoutStopSec (oracle ${ora_worst}/${ora_stop}s, jenkins ${j_worst}/${j_stop}s, resin ${r_worst}/${r_stop}s)"
+
+# --- resin stop exits 0 even when httpd.sh fails or resin.env is empty
+tmp=$(mktemp -d)
+mkdir -p "$tmp/bin"; printf '#!/bin/sh\nexit 1\n' > "$tmp/bin/httpd.sh"; chmod +x "$tmp/bin/httpd.sh"
+out=$(RESIN_HOME="$tmp" "$rs" stop) || fail "resin stop exited non-zero when httpd.sh stop failed"
+grep -q 'WARNING httpd.sh stop exited' <<< "$out" || fail "resin stop did not log the failed httpd.sh stop: $out"
+env -u RESIN_HOME "$rs" stop >/dev/null || fail "resin stop exited non-zero without RESIN_HOME"
+rm -rf "$tmp"
+echo "ok  resin stop always exits 0"
 
 # --- oracle script exits 0 for start and stop even when everything fails
 tmp=$(mktemp -d)
@@ -181,3 +204,11 @@ for conf in services/*/10-safe-restart.conf; do
   [[ "$v" =~ ^[1-9][0-9]*(s|min)?$ ]] || fail "$conf: TimeoutStopSec=$v is not a finite time"
 done
 echo "ok  every service has a finite TimeoutStopSec"
+
+# --- resin: the pid file the start script writes is the unit's PIDFile=
+rs=services/resin/files/usr/local/sbin/safe-restart-resin.sh
+mp=$(sed -n 's/^MAINPID_FILE=//p' "$rs")
+grep -qx "PIDFile=$mp" services/resin/files/etc/systemd/system/resin.service || fail "resin.service PIDFile= is not $mp"
+grep -qx "RuntimeDirectory=$(basename "$(dirname "$mp")")" services/resin/files/etc/systemd/system/resin.service \
+  || fail "resin.service RuntimeDirectory= does not hold $mp"
+echo "ok  resin PIDFile matches the start script"

@@ -1,0 +1,25 @@
+# Shipped by safe-restart for Caucho Resin 2.1, which comes with no systemd unit (only
+# bin/httpd.sh). Do not edit on hosts: paths, run-as user and the JVM's environment live in
+# /etc/safe-restart/resin.env, timeouts in resin.service.d/10-safe-restart.conf.
+[Unit]
+Description=Caucho Resin 2.1 (httpd.sh / wrapper.pl) — safe-restart
+Wants=network-online.target
+After=network-online.target remote-fs.target
+
+[Service]
+# Starts and stops Resin the usual way (httpd.sh start / stop). wrapper.pl backgrounds itself
+# (forks twice), writes httpd.pid and runs the JVM. The start script copies wrapper.pl's pid
+# here, so systemd tracks wrapper.pl itself, not a process from the middle of the fork.
+Type=forking
+RuntimeDirectory=safe-restart-resin
+PIDFile=/run/safe-restart-resin/wrapper.pid
+EnvironmentFile=/etc/safe-restart/resin.env
+ExecStart=/usr/local/sbin/safe-restart-resin.sh start
+# Leading "-": a stop problem is logged but never fails the unit or holds up a reboot
+ExecStop=-/usr/local/sbin/safe-restart-resin.sh stop
+# After ExecStop, anything still running (wrapper.pl, the JVM) gets SIGTERM, then SIGKILL
+# once TimeoutStopSec runs out
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

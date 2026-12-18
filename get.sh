@@ -21,7 +21,7 @@ usage: get.sh <role> [--ref REF] [--no-enable] [--repo OWNER/NAME] [--tarball FI
   --no-enable      passed to install.sh: don't `systemctl enable` the services
   --tarball FILE   use this .tar.gz of the repo instead of downloading (hosts without github.com access)
   --root DIR       passed to install.sh/uninstall.sh: render into DIR only (testing)
-Roles: see roles/*.role in the repo (e.g. jenkins-web, tomcat, oracle-db, web).
+Roles: see roles/*.role in the repo (e.g. jenkins-web, tomcat, resin, oracle-db, web).
 EOT
 }
 

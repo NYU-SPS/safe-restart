@@ -1,7 +1,7 @@
 #!/bin/bash
 # Removes every file safe-restart installed on this host (per the manifest) and reloads systemd.
 # Leaves /etc/safe-restart/ (credentials) alone; delete it by hand if wanted.
-# Refuses while a unit safe-restart shipped (oracle-db, tomcat) is active: removing it would
+# Refuses while a unit safe-restart shipped (oracle-db, tomcat, resin) is active: removing it would
 # leave the running service with nothing to stop it cleanly at reboot. Stop it first.
 #   sudo ./uninstall.sh            or   ./uninstall.sh --root DIR
 set -euo pipefail

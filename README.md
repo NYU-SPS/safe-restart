@@ -19,6 +19,7 @@ so vendor unit files from `dnf` packages are never edited and package updates ne
 | `install.sh` | Runs **on the server**: installs a role, generates ordering, enables services |
 | `uninstall.sh` | Removes everything it installed (tracked in `/var/lib/safe-restart/manifest`) |
 | `deploy/deploy.sh` | Runs **on your machine**: pushes a role to servers via SSM Run Command |
+| `get.sh` | Runs **on the server**: downloads the repo from GitHub and runs `install.sh` (no SSM or S3 needed) |
 | `tests/render-test.sh` | Renders every role into a temp dir and checks it; also run by CI |
 
 Ordering is per role, not per service: `install.sh` writes `20-safe-restart-order.conf`
@@ -70,7 +71,56 @@ sit behind Jenkins on one server type and stand alone on another.
 **App and DB on different servers:** systemd only orders services on the same host. Put
 DB servers and app servers in **separate maintenance windows** so they don't reboot together.
 
-## One-time AWS setup
+There are two ways to get it onto a server; both run the same `install.sh`:
+
+- **From GitHub, on the server** (`get.sh`): simplest, nothing to set up in AWS. See below.
+- **From your machine via SSM** (`deploy/deploy.sh`): for many servers at once, by tag, with
+  rate control. Needs the one-time AWS setup.
+
+## Installing from GitHub (no SSM)
+
+On the server, as a user with sudo:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/NYU-SPS/safe-restart/main/get.sh | sudo bash -s -- jenkins-web
+```
+
+That downloads the repo, runs `install.sh jenkins-web`, and cleans up after itself. Replace
+`jenkins-web` with the server's role (see [Roles included](#roles-included)). Nothing is
+restarted; settings apply on the next restart or reboot. Run it again any time to update.
+
+Options (put them after the role):
+
+| Option | What it does |
+|---|---|
+| `--ref <tag-or-commit>` | Install that version instead of the latest `main`. Use this on production servers so they all get exactly the same thing, e.g. `--ref 890cd36`. |
+| `--no-enable` | Don't `systemctl enable` the services. |
+| `--tarball <file>` | Install from a downloaded copy of the repo (for servers that can't reach github.com): on another machine download `https://github.com/NYU-SPS/safe-restart/archive/<ref>.tar.gz`, copy it over, run `sudo ./get.sh <role> --tarball <file>` (copy `get.sh` too). |
+
+To remove it: `curl -fsSL https://raw.githubusercontent.com/NYU-SPS/safe-restart/main/get.sh | sudo bash -s -- --uninstall`
+
+If you'd rather read the script before running it as root:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/NYU-SPS/safe-restart/main/get.sh
+less get.sh
+sudo bash get.sh jenkins-web
+```
+
+Notes:
+- The server needs outbound HTTPS to `raw.githubusercontent.com` and `codeload.github.com`.
+  Servers in private subnets without a NAT gateway can't reach them; use `--tarball` or SSM.
+- The version installed is recorded with its commit: `cat /var/lib/safe-restart/installed`
+  shows e.g. `version=0.4.0-890cd36`.
+- Jenkins servers still read the quiet-down credentials from SSM Parameter Store if
+  `JENKINS_SSM_PREFIX` is set in the role, so the instance profile needs `ssm:GetParameter`
+  (see step 3 below). Without it, fill in `/etc/safe-restart/jenkins.env` by hand.
+- If `/tmp` is mounted `noexec` (CIS-hardened servers), `get.sh` stops and says so; run it
+  with an exec-able temp dir: `sudo TMPDIR=/root bash get.sh <role>`.
+- What the preflight checks refuse, and how to fix it, is printed on screen; nothing on the
+  server is changed when a check fails.
+
+## One-time AWS setup (SSM deploys)
 
 1. **Tag** each server: `SafeRestartRole=<role>` (e.g. `jenkins-web`).
 2. **Bucket** for bundles (any existing ops bucket works).
@@ -96,7 +146,8 @@ changes, so every host can be traced to a commit: `cat /var/lib/safe-restart/ins
 
 Nothing is restarted on deploy. Changes take effect on the next service restart or reboot.
 
-**Rollback:** check out the earlier commit and deploy again, or run `sudo ./uninstall.sh` on a host.
+**Rollback:** check out the earlier commit and deploy again, or on a host run `get.sh --ref <earlier-commit> <role>`
+(or `get.sh --uninstall`).
 
 **Removing a unit we ship (oracle-db, tomcat):** a role switch or uninstall refuses while that
 unit is active, because removing it would leave the running service with nothing to stop it

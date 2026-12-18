@@ -155,3 +155,20 @@ grep -q 'not a number' <<< "$out" || fail "oracle stop accepted non-numeric SHUT
 ORATAB="$tmp/missing" "$ora" stop >/dev/null || fail "oracle stop exited non-zero without an oratab"
 rm -rf "$tmp"
 echo "ok  oracle start/stop always exit 0"
+
+# --- get.sh installs from a tarball: GitHub layout (top folder + commit in header) and a plain tar
+tmp=$(mktemp -d)
+git archive --format=tar.gz --prefix=safe-restart-main/ -o "$tmp/gh.tgz" HEAD
+want="$(git show HEAD:VERSION)-$(git rev-parse --short=7 HEAD)"
+./get.sh web --tarball "$tmp/gh.tgz" --root "$tmp/r1" >/dev/null
+grep -qx "version=$want" "$tmp/r1/var/lib/safe-restart/installed" || fail "get.sh: version not $want"
+[ -f "$tmp/r1/etc/systemd/system/httpd.service.d/10-safe-restart.conf" ] || fail "get.sh: web role not installed"
+./get.sh --uninstall --tarball "$tmp/gh.tgz" --root "$tmp/r1" >/dev/null
+[ "$(find "$tmp/r1" -type f | wc -l)" -eq 0 ] || fail "get.sh --uninstall left files"
+tar --exclude=.git --exclude=build -czf "$tmp/plain.tgz" .
+./get.sh oracle-db --tarball "$tmp/plain.tgz" --root "$tmp/r2" >/dev/null
+[ -x "$tmp/r2/usr/local/sbin/safe-restart-oracle.sh" ] || fail "get.sh: plain tarball did not install oracle-db with exec bits"
+if ./get.sh web --tarball "$tmp/r2/var/lib/safe-restart/manifest" --root "$tmp/r3" >/dev/null 2>&1; then fail "get.sh accepted a non-tarball"; fi
+if ./get.sh >/dev/null 2>&1; then fail "get.sh ran without a role"; fi
+rm -rf "$tmp"
+echo "ok  get.sh installs/uninstalls from a tarball"

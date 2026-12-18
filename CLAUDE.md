@@ -37,6 +37,10 @@ Read README.md first; it describes the layout. Rules for changes:
 - Never run `deploy/deploy.sh` without the user's explicit go-ahead in this session, and say
   which role and targets first. Offer `--dry-run`, then a single-instance canary (`-i`), before a full role.
 - Commit before deploying; deploy.sh refuses dirty trees on purpose.
+- `get.sh` (on-host install from GitHub) installs only what is pushed to NYU-SPS/safe-restart.
+  Running it on hosts is a deploy too: same go-ahead rule. Never push to `main` just to test on a
+  host; production installs should pin `--ref` to a tag or commit. get.sh must only download and
+  call install.sh/uninstall.sh: it never writes to hosts itself.
 
 ## Adding a service
 Copy `services/_default/` to `services/<unit-name>/`, adjust timeouts, add `files/` and

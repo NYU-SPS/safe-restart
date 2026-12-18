@@ -44,17 +44,13 @@ tmp=$(mktemp -d)
 rm -rf "$tmp"
 echo "ok  role switch cleanup"
 
-# unit-name fallback: tomcat10 uses services/tomcat/ settings
-trap 'rm -f roles/_test-tomcat10.role' EXIT
-echo 'SERVICES="tomcat10 httpd"' > roles/_test-tomcat10.role
+# tomcat ships unit + start script, executable
 tmp=$(mktemp -d)
-./install.sh _test-tomcat10 --root "$tmp" >/dev/null
-cmp -s services/tomcat/10-safe-restart.conf "$tmp/etc/systemd/system/tomcat10.service.d/10-safe-restart.conf" \
-  || fail "tomcat10 did not get services/tomcat settings"
-grep -qx "After=tomcat10.service" "$tmp/etc/systemd/system/httpd.service.d/20-safe-restart-order.conf" \
-  || fail "httpd not ordered after tomcat10"
+./install.sh tomcat --root "$tmp" >/dev/null
+[ -f "$tmp/etc/systemd/system/tomcat.service" ] || fail "tomcat.service not shipped"
+[ -x "$tmp/usr/local/sbin/safe-restart-tomcat.sh" ] || fail "tomcat start script not executable"
 rm -rf "$tmp"
-echo "ok  unit-name fallback (tomcat10 -> tomcat)"
+echo "ok  tomcat ships unit"
 
 # oracle-db ships its own unit + stop script, executable
 tmp=$(mktemp -d)

@@ -1,0 +1,20 @@
+# Shipped by safe-restart for Tomcat installed from the Apache tarball (wget + unzip),
+# which comes with no systemd unit. Do not edit on hosts: paths live in
+# /etc/safe-restart/tomcat.env, timeouts in tomcat.service.d/10-safe-restart.conf.
+[Unit]
+Description=Apache Tomcat (tarball install) — safe-restart
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# `catalina.sh run` execs the JVM in the foreground, so systemd tracks the JVM directly
+# (no PID files). systemd stops it with SIGTERM -> Tomcat's own graceful shutdown.
+Type=simple
+User=tomcat
+Group=tomcat
+UMask=0027
+EnvironmentFile=/etc/safe-restart/tomcat.env
+ExecStart=/usr/local/sbin/safe-restart-tomcat.sh
+
+[Install]
+WantedBy=multi-user.target

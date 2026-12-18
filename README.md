@@ -15,7 +15,6 @@ so vendor unit files from `dnf` packages are never edited and package updates ne
 | `services/<svc>/hook.sh` | Optional preflight run on the host **before** any file changes (safety checks, pulling secrets); failing it aborts with the host untouched |
 | `services/<svc>/post-hook.sh` | Optional check run after the units are reloaded and enabled |
 | `services/_default/` | Used for any service that has no folder of its own |
-| | Lookup is `services/<unit>/` → `services/<unit minus digits>/` → `_default`, so `tomcat9`/`tomcat10` use `services/tomcat/` |
 | `roles/<role>.role` | A server type: `SERVICES="a b c"` in **start** order (stop order is the reverse) |
 | `install.sh` | Runs **on the server**: installs a role, generates ordering, enables services |
 | `uninstall.sh` | Removes everything it installed (tracked in `/var/lib/safe-restart/manifest`) |
@@ -32,8 +31,15 @@ sit behind Jenkins on one server type and stand alone on another.
 - **jenkins**: before stop, puts Jenkins in quiet mode and waits for running builds (up to
   10 min), then normal shutdown. 5 min start timeout. Credentials come from SSM Parameter
   Store (`<JENKINS_SSM_PREFIX>/user`, `/api-token` as SecureString) or `/etc/safe-restart/jenkins.env`.
-- **tomcat** (any `tomcat*` unit): 5 min start, 90 s stop, restart on failure, and exit code 143
-  (JVM after SIGTERM) treated as a clean stop.
+- **tomcat** (Tomcat 9 from the Apache tarball): ships `tomcat.service`, which runs
+  `catalina.sh run` as user `tomcat` so systemd tracks the JVM directly and stops it with
+  SIGTERM (Tomcat's graceful shutdown). 5 min start, 90 s stop, restart on failure, exit 143
+  counted as clean. Paths in `/etc/safe-restart/tomcat.env`, defaulting to our standard
+  `/usr/local/tomcat` (or wherever the running JVM says, if different);
+  `setenv.sh` still applies. The preflight refuses to install over a hand-written
+  `tomcat.service`, or if user `tomcat` is missing or can't write `logs/ temp/ work/ webapps/`,
+  and prints the fix. It warns about `rc.local`/cron starts. If Tomcat is running from
+  `startup.sh`, the post-hook prints the one-time switch-over (shutdown.sh, then `systemctl start tomcat`).
 - **oracle-db** (Oracle 19c single instance): Oracle ships no systemd unit, so this one ships
   `oracle-db.service` + `/usr/local/sbin/safe-restart-oracle.sh`. Stop = listener stop, then
   `SHUTDOWN IMMEDIATE` on every `:Y` database in `/etc/oratab` in parallel, falling back to
@@ -51,7 +57,7 @@ sit behind Jenkins on one server type and stand alone on another.
 | Role | Services (start order) |
 |---|---|
 | `jenkins-web` | memcached → jenkins → httpd |
-| `tomcat` | tomcat (set the real unit name, e.g. `tomcat9`) |
+| `tomcat` | tomcat (tarball install) |
 | `oracle-db` | oracle-db |
 | `web` | httpd |
 

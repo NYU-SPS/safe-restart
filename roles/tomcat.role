@@ -1,4 +1,4 @@
-# Role: tomcat — standalone Tomcat app server.
-# Use the host's actual unit name (tomcat, tomcat9, tomcat10, ...); install fails loudly if it doesn't exist.
+# Role: tomcat — Tomcat 9 installed from the Apache tarball (wget + unzip), run as user 'tomcat'.
+# Standard location /usr/local/tomcat. Paths are detected on first install and kept in /etc/safe-restart/tomcat.env on each host.
 # If Apache fronts Tomcat on these hosts, use: SERVICES="tomcat httpd"
 SERVICES="tomcat"

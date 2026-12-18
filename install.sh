@@ -11,7 +11,7 @@
 #   anything under services/<svc>/files/  (mirrors the root filesystem)
 # services/<svc>/hook.sh runs first as a preflight (before any file changes); post-hook.sh runs
 # after the units are reloaded and enabled.
-# Settings folder lookup: services/<unit>/ -> services/<unit minus digits>/ -> services/_default/.
+# Settings folder lookup: services/<unit>/, else services/_default/.
 # Files from a previous install are removed first (tracked in /var/lib/safe-restart/manifest),
 # so changing a host's role cleans up.
 # Never restarts services — changes take effect on the next restart/reboot.
@@ -20,13 +20,9 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 die() { echo "install.sh: $*" >&2; exit 1; }
 
-# Settings folder for a unit: services/<unit>/, else services/<unit minus version digits>/
-# (tomcat10 -> tomcat), else services/_default/.
+# Settings folder for a unit: services/<unit>/, else services/_default/.
 svc_dir() {
-  local base="${1%%[0-9]*}"
-  if   [ -d "$HERE/services/$1" ]; then echo "$HERE/services/$1"
-  elif [ -n "$base" ] && [ -d "$HERE/services/$base" ]; then echo "$HERE/services/$base"
-  else echo "$HERE/services/_default"; fi
+  if [ -d "$HERE/services/$1" ]; then echo "$HERE/services/$1"; else echo "$HERE/services/_default"; fi
 }
 # True if this repo ships the unit file itself (e.g. oracle-db, which has no vendor unit)
 ships_unit() { [ -f "$(svc_dir "$1")/files/etc/systemd/system/$1.service" ]; }

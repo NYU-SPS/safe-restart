@@ -181,3 +181,30 @@ for conf in services/*/10-safe-restart.conf; do
   [[ "$v" =~ ^[1-9][0-9]*(s|min)?$ ]] || fail "$conf: TimeoutStopSec=$v is not a finite time"
 done
 echo "ok  every service has a finite TimeoutStopSec"
+
+# --- a TimeoutStartSec we set is finite too (0/infinity would let a hung start hold up later services)
+for conf in services/*/10-safe-restart.conf; do
+  v=$(sed -n 's/^TimeoutStartSec=//p' "$conf" | tail -1)
+  [ -z "$v" ] || [[ "$v" =~ ^[1-9][0-9]*(s|min)?$ ]] || fail "$conf: TimeoutStartSec=$v is not a finite time"
+done
+echo "ok  every TimeoutStartSec we set is finite"
+
+# --- mariadb: the vendor's SendSIGKILL=no would leave an overrunning stop running into the
+#     final unmount; we must turn it back on, and not override the vendor's Restart=on-abort
+grep -qx 'SendSIGKILL=yes' services/mariadb/10-safe-restart.conf || fail "mariadb must set SendSIGKILL=yes"
+! grep -q '^Restart=' services/mariadb/10-safe-restart.conf || fail "mariadb must keep the vendor's Restart="
+echo "ok  mariadb overrides SendSIGKILL=no"
+
+# --- workshop: the DB clients (php-fpm, then httpd) start last, so they stop before every database
+SERVICES=""
+# shellcheck source=/dev/null
+. roles/workshop.role
+case " $SERVICES " in *" php-fpm httpd ") ;; *) false ;; esac || fail "workshop: php-fpm and httpd must be the last two services"
+tmp=$(mktemp -d)
+./install.sh workshop --root "$tmp" >/dev/null
+for db in oracle-db mariadb postgresql mongod; do
+  grep -qw "$db.service" "$tmp/etc/systemd/system/php-fpm.service.d/20-safe-restart-order.conf" \
+    || fail "workshop: php-fpm not ordered after $db"
+done
+rm -rf "$tmp"
+echo "ok  workshop web stack ordered after every database"

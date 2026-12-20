@@ -63,8 +63,24 @@ sit behind Jenkins on one server type and stand alone on another.
   ever overruns, the kill is crash-safe and the next start recovers) and allows 30 min to start
   for that recovery. The preflight refuses MariaDB hosts (where `mysqld.service` is an alias of
   `mariadb.service`) and warns if `innodb_fast_shutdown=2` is set.
+- **mariadb** (MariaDB 10.3 from RHEL/Oracle Linux 8 AppStream; there `mysqld.service` is only an
+  alias of `mariadb.service`): stop is mariadb's own clean shutdown (SIGTERM). The vendor unit
+  allows 5 min with `SendSIGKILL=no`, so a stop that overruns is abandoned with mariadb still
+  running and the reboot kills it at the very end while filesystems unmount. This allows 10 min,
+  then kills it while disks are still mounted (crash-safe; the next start recovers), and allows
+  30 min to start for that recovery. The vendor's `Restart=on-abort` is kept. The preflight
+  refuses if `mariadb.service` is an alias and warns if `innodb_fast_shutdown=2` is set.
+- **postgresql** (`postgresql.service` from AppStream, e.g. PostgreSQL 10; not PGDG's `postgresql-NN`):
+  the vendor's fast shutdown (SIGINT) is kept, but its `TimeoutSec=0` would let a stop wait forever
+  and hold up a reboot, so stop is capped at 5 min (SIGKILL after that is crash-safe) and start at
+  30 min, so a hung start can't hold up the services after it. Restart on failure.
+- **mongod** (MongoDB from the mongodb-org repo): stop is mongod's clean shutdown (SIGTERM);
+  the 90 s default is raised to 5 min for the final checkpoint. Restart on failure.
+- **php-fpm**: restart on failure, 30 s stop. Listed before httpd in a role, so Apache has
+  finished in-flight requests before php-fpm stops.
 - **httpd**: graceful stop (finishes in-flight requests) capped at 30 s by
-  `GracefulShutdownTimeout`; the install fails if `apachectl configtest` fails.
+  `GracefulShutdownTimeout`; the install fails if `apachectl configtest` fails. Same on
+  AL2023 and EL8 (both units stop with SIGWINCH).
 
 ## Roles included
 
@@ -75,6 +91,10 @@ sit behind Jenkins on one server type and stand alone on another.
 | `oracle-db` | oracle-db |
 | `mysql` | mysqld (MySQL 8; not MariaDB) |
 | `web` | httpd |
+| `workshop` | oracle-db → mariadb → postgresql → mongod → php-fpm → httpd (Oracle Linux 8; the web stack is the only DB client, so it stops first) |
+
+**Oracle databases must be `:Y` in `/etc/oratab`** to be started at boot and cleanly shut down
+at reboot (`oracle-db`, `workshop`). A `:N` database is left alone, so a reboot still kills it.
 
 **App and DB on different servers:** systemd only orders services on the same host. Put
 DB servers and app servers in **separate maintenance windows** so they don't reboot together.

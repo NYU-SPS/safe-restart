@@ -1,0 +1,5 @@
+# Role: workshop — Oracle 19c, MariaDB 10.3, PostgreSQL 10 and MongoDB 7, used only by PHP-FPM + Apache (Oracle Linux 8).
+# Databases first; php-fpm and httpd must stay last (they are the only DB clients), so at reboot
+# the web stack stops before any database.
+# Oracle: only databases marked :Y in /etc/oratab are started and cleanly stopped by oracle-db.service.
+SERVICES="oracle-db mariadb postgresql mongod php-fpm httpd"
